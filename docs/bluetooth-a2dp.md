@@ -17,11 +17,10 @@ factory is `hal_audio_hwservice` and the Bluetooth domain already belongs to
 `hal_audio_client`. The SELinux policy stays as it was, including the rule associated with
 the write AVC on the Qualcomm property.
 
-`scripts/dependencies.sh install audio` and `install all` prepare the artifacts. It is
-possible to run `bash scripts/bluetooth_sources.sh prepare` on its own. The script checks the
-SHA-256 of the ROM, rebuilds the vendor ext4 image under `out/tools/`, extracts five files
-with `debugfs` and checks the hashes of the module manifest. The intermediate image is
-discarded.
+The earlier module used `scripts/bluetooth_sources.sh` to check the ROM SHA-256, rebuild
+the vendor ext4 image under `out/tools/`, extract five files with `debugfs` and check their
+hashes against the module manifest. The current tree uses the LineageOS vendor image and
+no longer has that standalone manifest. Dependency setup skips this extraction.
 
 The isolated application was exercised twice on each target with the policies and manifests
 of the ports and with the RC of the HIDL 6.0 HAL. The five hashes, the VINTF declaration,

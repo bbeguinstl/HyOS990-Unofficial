@@ -107,7 +107,7 @@ HYOS_EXTRACT=(lz4 simg2img lpunpack tar gzip head tail stat pgrep readlink sleep
 HYOS_TESTS=(zip lpmake fsck.f2fs dump.f2fs debugfs e2fsck gcc g++ awk secilc)
 # Group 6 — Kernel: ExtremeKRNL's original Android Clang/LLVM package and
 # build utilities. The system clang does not replace android-clang.
-HYOS_KERNEL=(android-clang ccache extreme-mkbootimg extreme-mkdtimg curl tar gzip xargs cpio zip date sed cmp
+HYOS_KERNEL=(android-clang ccache extreme-mkbootimg extreme-mkdtimg curl tar gzip python3 xargs cpio zip date sed cmp
     bc flex bison make gcc g++ perl git nproc flock head tail stat readlink find sort cut tr grep
     cp rm mkdir mv chmod sha256sum sha1sum dd od cat mktemp dirname touch)
 # Group 7 — Images and packages: images and package stages (EROFS with fs_config, super,
@@ -170,7 +170,7 @@ declare -A HYOS_APT=(
     [mke2fs]=e2fsprogs [truncate]=coreutils
     [fsck.f2fs]=f2fs-tools [dump.f2fs]=f2fs-tools
     [sudo]=sudo [fuse2fs]=fuse2fs [erofsfuse]=erofsfuse [fusermount3]=fuse3
-    [mountpoint]=util-linux [getfattr]=attr
+    [mountpoint]=util-linux [getfattr]=attr [secilc]=secilc [python3]=python3
     [find]=findutils [df]=coreutils [du]=coreutils [awk]=mawk [sort]=coreutils [sed]=sed [comm]=coreutils
     [cut]=coreutils [id]=coreutils [tr]=coreutils [dirname]=coreutils [touch]=coreutils [uuidgen]=uuid-runtime
     [bc]=bc [flex]=flex [bison]=bison [make]=make [g++]=g++ [nproc]=coreutils
@@ -235,10 +235,9 @@ HYOS_EXTREME_MKDTIMG_SHA256=fa6cdaa4eb6a6d99baabcac37799e4bc4f4a3ea7f2cb6acbabc3
 # this Android distribution with its executables and runtime libraries.
 HYOS_ANDROID_CLANG_VERSION=r450784d
 HYOS_ANDROID_CLANG_URL=https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-13.0.0_r13/clang-r450784d.tar.gz
-# Gitiles archive verified against the tag's clang-r450784d tree
-# (Git tree SHA-1 12362e20aad2323231ad6031de145fbbcc533df5).
-HYOS_ANDROID_CLANG_SHA256=ed9c3977d27c6fdb5e5435e76f20b610b0c7cdec8f911ca357a4cd8ec3cd4e66
-HYOS_ANDROID_CLANG_PREVIOUS_SHA256=1700055d4bc494382326774dbd5f5ecfaa2893002c85c7f5da0ede635f5e4d58
+# Gitiles can regenerate the archive with different gzip bytes. Pin the contents
+# from the tag's clang-r450784d tree (Git tree 12362e20aad2323231ad6031de145fbbcc533df5).
+HYOS_ANDROID_CLANG_DIGEST=70f40583227b77c7b3a28fabd3bbf95eb9aea60ac0361934fdf00576f0b61d4c
 HYOS_JQ_VERSION=1.8.1
 HYOS_YQ_VERSION=4.54.3
 # AOSP updater (lineage-23.2) prebuilt by UN1CA: salvogiangri/UN1CA, commit
@@ -429,7 +428,7 @@ hyos_dependency_asset() {
     case "$tool/$arch" in
         android-ndk/x86_64) HYOS_ASSET_HASH=$HYOS_AUDIO_NDK_SHA256 ;;
         android-ndk/*) hyos_fail 'The audio NDK requires a Linux x86_64 host.'; return 1 ;;
-        android-clang/x86_64) HYOS_ASSET_HASH=$HYOS_ANDROID_CLANG_SHA256 ;;
+        android-clang/x86_64) HYOS_ASSET_HASH=$HYOS_ANDROID_CLANG_DIGEST ;;
         extreme-mkbootimg/x86_64) HYOS_ASSET_HASH=$HYOS_EXTREME_MKBOOTIMG_SHA256 ;;
         extreme-mkdtimg/x86_64) HYOS_ASSET_HASH=$HYOS_EXTREME_MKDTIMG_SHA256 ;;
         extreme-mkbootimg/*|extreme-mkdtimg/*) hyos_fail 'The original ExtremeKRNL tools require Linux x86_64.'; return 1 ;;
@@ -536,52 +535,76 @@ hyos_clang_digest() {
     }) | sha256sum | cut -c1-64
 }
 
-hyos_clang_archive_ok() {
-    [[ $1 == "$HYOS_ANDROID_CLANG_SHA256" || $1 == "$HYOS_ANDROID_CLANG_PREVIOUS_SHA256" ]]
+hyos_clang_layout_ok() {
+    local directory=$1 tool
+    for tool in clang clang++ ld.lld llvm-ar llvm-nm llvm-objcopy llvm-objdump llvm-readelf llvm-strip; do
+        [[ -x $directory/bin/$tool ]] || return 1
+    done
+    [[ -f $directory/lib64/libc++.so.1 ]]
 }
 
 hyos_clang_ok() {
-    local receipt="$HYOS_TOOLS_DIR/kernel/bin/android-clang.receipt" asset digest tool
+    local receipt="$HYOS_TOOLS_DIR/kernel/bin/android-clang.receipt" digest
     [[ -f $receipt && -d $HYOS_CLANG_DIR ]] || return 1
-    read -r asset digest < "$receipt"
-    hyos_clang_archive_ok "$asset" || return 1
-    for tool in clang clang++ ld.lld llvm-ar llvm-nm llvm-objcopy llvm-objdump llvm-readelf llvm-strip; do
-        [[ -x $HYOS_CLANG_DIR/bin/$tool ]] || return 1
-    done
-    [[ -f $HYOS_CLANG_DIR/lib64/libc++.so.1 ]] || return 1
+    # Old receipts have an archive hash in the first field.
+    read -r _ digest < "$receipt" || return 1
+    [[ $digest == "$HYOS_ANDROID_CLANG_DIGEST" ]] || return 1
+    hyos_clang_layout_ok "$HYOS_CLANG_DIR" || return 1
     [[ $(hyos_clang_digest "$HYOS_CLANG_DIR") == "$digest" ]]
 }
 
 hyos_install_android_clang() {
-    local arch=$1 cached checksum staging digest
+    local arch=$1 cached archive staging tree digest
     hyos_dependency_asset android-clang "$arch" || return 1
     if hyos_clang_ok; then printf '[OK] Android Clang %s intact at %s\n' "$HYOS_ANDROID_CLANG_VERSION" "$HYOS_CLANG_DIR"; return 0; fi
     cached="$HYOS_TOOLS_DIR/downloads/android-clang/${HYOS_ASSET_URL##*/}"
     mkdir -p -- "${cached%/*}"
-    checksum=$( [[ -f $cached ]] && sha256sum < "$cached" || true)
-    if ! hyos_clang_archive_ok "${checksum%% *}"; then
-        curl --fail --location --proto '=https' --proto-redir '=https' --retry 3 \
-            --connect-timeout 30 --output "$cached.part" "$HYOS_ASSET_URL" || return 1
-        checksum=$(sha256sum < "$cached.part")
-        hyos_clang_archive_ok "${checksum%% *}" || { hyos_fail 'Wrong SHA-256 for android-clang.'; return 1; }
-        mv -- "$cached.part" "$cached"
-    fi
     staging=$(mktemp -d "$HYOS_TOOLS_DIR/.install.XXXXXX")
     HYOS_STAGING=$staging
-    tar -xzf "$cached" -C "$staging" || return 1
-    [[ -f $staging/lib64/libc++.so.1 ]] || { hyos_fail 'libc++ runtime missing from the Clang package.'; return 1; }
-    "$staging/bin/clang" --version || return 1
-    digest=$(hyos_clang_digest "$staging")
+    tree="$staging/tree"
+    mkdir -p -- "$tree"
+    archive=$cached
+    if ! { [[ -f $cached ]] && gzip -t -- "$cached" 2>/dev/null; }; then
+        archive="$staging/clang.tar.gz"
+        curl --fail --location --proto '=https' --proto-redir '=https' --retry 3 \
+            --connect-timeout 30 --output "$archive" "$HYOS_ASSET_URL" || return 1
+    fi
+    # Treat the archive as unverified until the files and symlinks match the pin.
+    if ! python3 - "$archive" "$tree" <<'PY'
+import sys
+import tarfile
+
+try:
+    with tarfile.open(sys.argv[1], "r:gz") as archive:
+        archive.extractall(sys.argv[2], filter="data")
+except (tarfile.TarError, OSError) as error:
+    sys.exit(str(error))
+PY
+    then
+        [[ $archive != "$cached" ]] || rm -f -- "$cached"
+        hyos_fail 'Corrupted or unsafe android-clang archive.'
+        return 1
+    fi
+    digest=$(hyos_clang_digest "$tree")
+    if [[ $digest != "$HYOS_ASSET_HASH" ]] || ! hyos_clang_layout_ok "$tree"; then
+        [[ $archive != "$cached" ]] || rm -f -- "$cached"
+        hyos_fail 'Android Clang files, links or executable permissions do not match the pinned package.'
+        return 1
+    fi
+    "$tree/bin/clang" --version || return 1
+    [[ $archive == "$cached" ]] || mv -- "$archive" "$cached" || return 1
     mkdir -p -- "$HYOS_TOOLS_DIR/kernel/bin"
-    [[ ! -e $HYOS_CLANG_DIR ]] || mv -- "$HYOS_CLANG_DIR" "$staging/previous-install"
-    mv -- "$staging" "$HYOS_CLANG_DIR"
-    # The previous install is not part of the new package nor of its receipt.
-    [[ ! -d $HYOS_CLANG_DIR/previous-install ]] || rm -rf -- "$HYOS_CLANG_DIR/previous-install"
+    [[ ! -e $HYOS_CLANG_DIR ]] || mv -- "$HYOS_CLANG_DIR" "$staging/previous-install" || return 1
+    if ! mv -- "$tree" "$HYOS_CLANG_DIR"; then
+        [[ ! -e $staging/previous-install ]] || mv -- "$staging/previous-install" "$HYOS_CLANG_DIR"
+        return 1
+    fi
+    rm -rf -- "$staging"
     HYOS_STAGING=''
     printf '#!/usr/bin/env bash\nexec "$(cd -- "${BASH_SOURCE[0]%%/*}/.." && pwd)/clang-%s/bin/clang" "$@"\n' \
         "$HYOS_ANDROID_CLANG_VERSION" > "$HYOS_TOOLS_DIR/kernel/bin/android-clang"
     chmod +x "$HYOS_TOOLS_DIR/kernel/bin/android-clang"
-    printf '%s %s\n' "${checksum%% *}" "$digest" > "$HYOS_TOOLS_DIR/kernel/bin/android-clang.receipt"
+    printf '%s %s\n' "$HYOS_ASSET_HASH" "$digest" > "$HYOS_TOOLS_DIR/kernel/bin/android-clang.receipt"
     hyos_clang_ok || { hyos_fail 'Clang installation does not match.'; return 1; }
 }
 
@@ -999,9 +1022,6 @@ hyos_dependencies_main() {
             bash "$HYOS_ROOT/scripts/audio_sources.sh" prepare || return 1
             bash "$HYOS_ROOT/scripts/audio_dependencies.sh" || return 1
         fi
-    fi
-    if [[ $group == audio || $group == all ]]; then
-        bash "$HYOS_ROOT/scripts/bluetooth_sources.sh" prepare || return 1
     fi
     if [[ $group == all ]]; then
         hyos_dependencies_key

@@ -179,11 +179,8 @@ group of the catalog. See [docs/omx-codec2-lineage.md](docs/omx-codec2-lineage.m
 
 ### Bluetooth A2DP audio
 
-The A2DP module integrates LineageOS's PCM output and the ARM32 HIDL 2.1 provider for `y2s` and
-`y2slte`. Installing the `audio` group dependencies prepares the binaries in
-`out/tools/audio-lineage/`. To prepare or check only the five binaries, use
-`bash scripts/bluetooth_sources.sh prepare` or `bash scripts/bluetooth_sources.sh check`. The
-port checks the hashes before installing. See [docs/bluetooth-a2dp.md](docs/bluetooth-a2dp.md).
+The LineageOS vendor supplies the Bluetooth audio components in current builds.
+See [Bluetooth A2DP audio](docs/bluetooth-a2dp.md) for the earlier standalone module.
 
 ### HIDL 6.0 audio sources
 

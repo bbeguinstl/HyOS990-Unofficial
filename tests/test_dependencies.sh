@@ -14,6 +14,7 @@ grep -q 'Group 4' "$work/groups"
 grep -q 'Group 5' "$work/groups"
 grep -q 'lz4 (apt:lz4)' "$work/groups"
 grep -q 'lpunpack (source:android-tools)' "$work/groups"
+grep -q 'secilc (apt:secilc)' "$work/groups"
 echo 'OK: catalog by groups'
 
 # A deliberately corrupted transfer must be rejected before installing.
@@ -21,7 +22,8 @@ cat > "$work/bin/curl" <<'MOCK'
 #!/bin/bash
 while [[ $# -gt 0 ]]; do
     if [[ $1 == --output ]]; then
-        printf corrupted > "$2"
+        if [[ -n ${TEST_CURL_FILE:-} ]]; then cp -- "$TEST_CURL_FILE" "$2"
+        else printf corrupted > "$2"; fi
         exit 0
     fi
     shift
@@ -102,6 +104,8 @@ grep -q 'Projects to build: android-tools' "$work/plan2.log"
 grep -q 'apt packages to install: lz4 erofs-utils git cmake ninja-build clang' "$work/plan2.log"
 grep -q 'zlib1g-dev' "$work/plan2.log"
 echo 'OK: android-tools declares its own build dependencies'
+"$ROOT/scripts/erofs_utils.sh" --build-deps > "$work/erofs-deps"
+grep -qx lld "$work/erofs-deps"
 
 # Android Clang is a package of its own; the system clang does not replace it.
 grep -q 'android-clang (local:kernel)' "$work/groups"
@@ -111,6 +115,43 @@ fi
 if PATH="$work/bin:$PATH" HYOS_TOOLS_DIR="$work/clang-corrupted" "$ROOT/scripts/dependencies.sh" install kernel > "$work/clang.log" 2>&1; then
     echo 'FAILED: corrupted Clang package accepted' >&2; exit 1
 fi
-grep -q 'Wrong SHA-256 for android-clang' "$work/clang.log"
+grep -q 'Corrupted or unsafe android-clang archive' "$work/clang.log"
 [[ ! -e $work/clang-corrupted/kernel/bin/android-clang ]]
-echo 'OK: original Clang required and corrupted package rejected before extracting/running'
+echo 'OK: original Clang required and corrupted archive rejected'
+
+# Pin the contents independently of the gzip encoding and verify them before running Clang.
+(
+    source "$ROOT/scripts/dependencies.sh"
+    export TEST_CLANG_RUN="$work/clang-ran"
+    mkdir -p "$work/clang/bin" "$work/clang/lib64"
+    printf '#!/bin/bash\ntouch -- "$TEST_CLANG_RUN"\n' > "$work/clang/bin/clang"
+    chmod +x "$work/clang/bin/clang"
+    for tool in clang++ ld.lld llvm-ar llvm-nm llvm-objcopy llvm-objdump llvm-readelf llvm-strip; do
+        ln -s clang "$work/clang/bin/$tool"
+    done
+    touch "$work/clang/lib64/libc++.so.1"
+    HYOS_ANDROID_CLANG_DIGEST=$(hyos_clang_digest "$work/clang")
+    tar -cf "$work/clang.tar" -C "$work/clang" .
+    gzip -n -1 < "$work/clang.tar" > "$work/clang-fast.tar.gz"
+    gzip -n -9 < "$work/clang.tar" > "$work/clang-best.tar.gz"
+    if cmp -s "$work/clang-fast.tar.gz" "$work/clang-best.tar.gz"; then
+        echo 'FAILED: Clang test archives have the same encoding' >&2; exit 1
+    fi
+    for encoding in fast best; do
+        HYOS_TOOLS_DIR="$work/clang-$encoding"
+        HYOS_CLANG_DIR="$HYOS_TOOLS_DIR/kernel/clang-$HYOS_ANDROID_CLANG_VERSION"
+        PATH="$work/bin:$PATH" TEST_CURL_FILE="$work/clang-$encoding.tar.gz" hyos_install_android_clang x86_64
+        hyos_clang_ok
+    done
+    [[ -f $TEST_CLANG_RUN ]]
+    rm -- "$TEST_CLANG_RUN"
+    printf 'unexpected data\n' > "$work/clang/lib64/libc++.so.1"
+    tar -czf "$work/clang-modified.tar.gz" -C "$work/clang" .
+    HYOS_TOOLS_DIR="$work/clang-modified"
+    HYOS_CLANG_DIR="$HYOS_TOOLS_DIR/kernel/clang-$HYOS_ANDROID_CLANG_VERSION"
+    if PATH="$work/bin:$PATH" TEST_CURL_FILE="$work/clang-modified.tar.gz" hyos_install_android_clang x86_64; then
+        echo 'FAILED: different Clang contents accepted' >&2; exit 1
+    fi
+    [[ ! -e $TEST_CLANG_RUN && ! -e $HYOS_CLANG_DIR ]]
+)
+echo 'OK: equivalent Clang archives accepted and modified contents rejected before execution'
