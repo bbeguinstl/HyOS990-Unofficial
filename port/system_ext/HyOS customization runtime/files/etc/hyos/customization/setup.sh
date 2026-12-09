@@ -24,6 +24,20 @@ light=com.kiminonawa.HyperLight
 catalogue=com.custombeta.fingerprintcataloge
 launcher=com.miui.home.kashi.ext
 
+prepare_manager() {
+    package=com.rifsxd.ksunext
+    apk=/system_ext/app/KernelSU-Next/KernelSU-Next.apk
+    # The kernel verifies the signed Manager under /data/app. Install the ROM's
+    # unchanged APK as an update, preserving an existing update or user uninstall.
+    [ "$(pm path --user 0 "$package")" = "package:$apk" ] || return 0
+    size=$(stat -c %s "$apk") || return 1
+    timeout 90 pm install -r --user 0 -S "$size" < "$apk" || return 1
+    case "$(pm path --user 0 "$package")" in
+        package:/data/app/*/base.apk) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 grant_root() {
     package=$1
     apk=$2
@@ -44,18 +58,29 @@ grant_root() {
 
 prepare_root() {
     [ ! -f "$state/default-root-v1" ] || return 0
-    grant_root "$ceiler" /system_ext/app/HyperCeiler/HyperCeiler.apk &&
-        grant_root "$light" /system_ext/app/HyperLight/HyperLight.apk &&
-        grant_root "$catalogue" /system_ext/app/FingerprintCatalogue/FingerprintCatalogue.apk &&
-        grant_root "$launcher" /product/app/HyperLauncherExt/HyperLauncherExt.apk ||
-        return 1
+    missing=0
+    for entry in \
+        "$ceiler:/system_ext/app/HyperCeiler/HyperCeiler.apk" \
+        "$light:/system_ext/app/HyperLight/HyperLight.apk" \
+        "$catalogue:/system_ext/app/FingerprintCatalogue/FingerprintCatalogue.apk" \
+        "$launcher:/product/app/HyperLauncherExt/HyperLauncherExt.apk"; do
+        if ! grant_root "${entry%%:*}" "${entry#*:}"; then
+            printf 'Root profile pending for %s.\n' "${entry%%:*}"
+            missing=1
+        fi
+    done
+    [ "$missing" -eq 0 ] || return 1
     touch "$state/default-root-v1"
 }
+
+prepare_manager || printf '%s\n' 'KernelSU Next Manager update could not be installed.'
+profiles_ready=false
+if prepare_root; then profiles_ready=true; fi
 
 if [ -f "$state/ready" ]; then
     if [ -x "$modules/zygisk_vector/cli" ] && [ ! -e "$modules/zygisk_vector/disable" ] &&
        [ -d "$modules/zygisksu" ] && [ ! -e "$modules/zygisksu/disable" ]; then
-        if prepare_root; then status ready; else status profiles_pending; fi
+        if "$profiles_ready"; then status ready; else status profiles_pending; fi
     else
         status disabled
     fi
@@ -110,4 +135,4 @@ timeout 10 "$cli" scope add "$light" miui.systemui.plugin/0 || fail 'HyperLight 
 timeout 10 "$cli" scope add "$catalogue" com.android.systemui/0 || fail 'Fingerprint Catalogue scope setup failed.'
 timeout 10 "$cli" modules enable "$ceiler" "$light" "$catalogue" || fail 'Vector could not enable the customization apps.'
 touch "$state/ready"
-if prepare_root; then status ready; else status profiles_pending; fi
+if "$profiles_ready"; then status ready; else status profiles_pending; fi

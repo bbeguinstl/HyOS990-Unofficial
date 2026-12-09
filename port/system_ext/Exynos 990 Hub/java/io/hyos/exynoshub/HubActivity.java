@@ -351,7 +351,8 @@ public final class HubActivity extends Activity {
     private void customizationStatus() {
         page("Customization status", true);
         TextView info = note("Reading the runtime status…");
-        row("Open KernelSU Next", null, () -> launch("com.rifsxd.ksunext"));
+        row("Open KernelSU Next", "In Superuser, select Show system apps to see the bundled tools.",
+                () -> launch("com.rifsxd.ksunext"));
         background.execute(() -> {
             String state = Diagnostics.prop("sys.hyos.customization");
             String value;

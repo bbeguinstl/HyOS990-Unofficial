@@ -15,7 +15,7 @@
         <package android:name="com.android.updater" />
         <package android:name="com.samsung.android.scan3d" />
     </queries>
-    <application android:label="Exynos 990 Hub" android:icon="@drawable/exynos_chip"
+    <application android:label="Exynos 990 Hub" android:icon="@drawable/exynos_chip_icon"
         android:allowBackup="false" android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name=".HubActivity" android:exported="true" />
         <receiver android:name=".BootReceiver" android:exported="false">

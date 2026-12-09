@@ -105,8 +105,10 @@ for apk in "$p"/data-app/*/*.apk; do
     printf -- '- %s (%s): %s names\n' "$pkg" "${apk#$p/}" "$(wc -l <<< "$names")" >&2
 done
 (( apps > 0 )) || fail 'no platform-signed APK in product/data-app.'
-grep -q '"com.android.soundrecorder"' "$tmp" && grep -A200 '"com.android.soundrecorder"' "$tmp" |
-    sed '/<\/signature-permissions>/q' | grep -q 'android.permission.CAPTURE_AUDIO_OUTPUT' ||
+awk '/<signature-permissions / { recorder = /package="com\.android\.soundrecorder"/ }
+    /<\/signature-permissions>/ { recorder = 0 }
+    recorder && /name="android\.permission\.CAPTURE_AUDIO_OUTPUT"/ { found = 1 }
+    END { exit !found }' "$tmp" ||
     fail 'sound recorder without CAPTURE_AUDIO_OUTPUT in the allowlist.'
 {
     printf '<?xml version="1.0" encoding="utf-8"?>\n'
