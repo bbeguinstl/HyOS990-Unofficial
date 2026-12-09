@@ -53,7 +53,7 @@ suffix=-lineage vendor_base=lineage
 hyos_load_device "$device" || exit 1
 port_fs="$HYOS_OUT_DIR/port/$device$suffix/fs"
 hyos_check_kernel_slot_inputs "$port_fs" || exit 1
-hyos_check_dependencies ota-payload
+hyos_check_dependencies ota-payload build
 images=$(readlink -m -- "${images:-$HYOS_OUT_DIR/images/$device$suffix}")
 out_dir=$(readlink -m -- "${out_dir:-$HYOS_OUT_DIR/ota/$device$suffix}")
 if [[ -z ${HYOS_OTA_KEY:-} && -f $HYOS_KEYS_DIR/releasekey.pk8 ]]; then
